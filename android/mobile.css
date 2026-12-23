@@ -1,0 +1,121 @@
+@media screen and (max-width: 700px) {
+  html, body { width: 100%; min-width: 0; height: 100%; }
+  body { overflow: hidden; font-size: 13px; line-height: 1.45; -webkit-tap-highlight-color: transparent; }
+  .titlebar {
+    height: 48px;
+    padding: 0 14px;
+    background: rgba(8, 11, 18, .94);
+    backdrop-filter: blur(16px);
+  }
+  .tb-left { gap: 9px; }
+  .logo, .logo img { width: 28px; height: 28px; border-radius: 8px; }
+  .tb-title { font-size: 16px; letter-spacing: .1px; }
+  .tb-sub, .tb-drag, .tb-right .tb-btn { display: none !important; }
+  .tb-right { margin-left: auto; }
+  .tb-status { margin: 0; font-size: 11px; }
+
+  .toolbar { height: 46px; min-height: 46px; padding: 4px 8px; border-bottom: 1px solid var(--border); }
+  .toolbar .tabs { display: none !important; }
+  .toolbar-right { width: 100%; margin-left: 0; justify-content: flex-end; gap: 6px; }
+  .toolbar-right .sel, #btnDiscover { display: none !important; }
+  #btnPerCore, #btnRefresh { min-height: 36px; padding: 5px 8px; font-size: 11.5px; }
+  #btnPerCore { background: rgba(255,255,255,.06); border-color: var(--border2); box-shadow: none; }
+
+  #main {
+    height: calc(100vh - 94px);
+    height: calc(100dvh - 94px);
+    padding: 11px 12px 16px;
+    overflow-y: auto;
+    overflow-x: hidden;
+    overscroll-behavior-y: contain;
+  }
+  .summary { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; margin-bottom: 12px; }
+  .stat { min-width: 0; padding: 12px; border-radius: 12px; }
+  .stat .k { font-size: 11px; }
+  .stat .v { margin-top: 3px; font-size: 22px; letter-spacing: -.3px; }
+  .stat .s { font-size: 10.5px; }
+  .hint-bar { align-items: flex-start; gap: 8px; padding: 10px 12px; font-size: 12px; }
+  .hint-bar button { min-width: 40px; min-height: 40px; }
+  .grid { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .card { min-width: 0; padding: 14px; border-radius: 14px; transition: none; }
+  .card:hover { transform: none; }
+  .c-head { gap: 7px; }
+  .c-name { min-width: 0; font-size: 14px; }
+  .c-ip { display: none; }
+  .c-sub { flex-wrap: wrap; gap: 5px; font-size: 11px; }
+  .c-body { align-items: center; gap: 11px; margin-top: 10px; }
+  .ring { width: 68px; height: 68px; }
+  .ring svg { width: 68px; height: 68px; }
+  .ring .val { font-size: 15px; }
+  .ring .lbl { bottom: -2px; font-size: 9px; }
+  .bars { gap: 8px; }
+  .bar-row { gap: 3px; }
+  .bar-top, .bar-top b { gap: 6px; font-size: 10.5px; }
+  .c-spark, .c-spark canvas { height: 34px; }
+  .c-foot { flex-wrap: wrap; gap: 7px 10px; padding-top: 8px; font-size: 10.5px; }
+  .c-users { flex-wrap: wrap; font-size: 10.5px; }
+
+  .detail-head { align-items: flex-start; flex-wrap: wrap; gap: 9px; margin-bottom: 10px; }
+  .detail-head h2 { font-size: 18px; }
+  .dh-title { min-width: 0; flex: 1; }
+  .dh-meta { gap: 5px; font-size: 10.5px; }
+  .dh-right { width: 100%; margin-left: 0; gap: 6px; }
+  #dTabs { display: flex; gap: 4px; margin: 0 -4px 12px; overflow-x: auto; white-space: nowrap; }
+  #dTabs .tab { flex: none; padding: 7px 11px; }
+  .panel { min-width: 0; padding: 13px; margin-bottom: 10px; border-radius: 12px; }
+  .panel-grid { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .gauges { gap: 10px; }
+  .gauge { gap: 10px; }
+  .gauge .ring, .gauge .ring svg { width: 76px; height: 76px; }
+  .ginfo .big { font-size: 19px; }
+  .disk-list { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .table-wrap { max-width: 100%; overflow-x: auto; }
+  .table { font-size: 11px; }
+  .table th { padding: 7px 8px; font-size: 10px; }
+  .table td { padding: 7px 8px; }
+  .pname .txt b, .pname .txt small { max-width: 210px; }
+  .searchbar input { min-width: 0; width: 100%; }
+  .form { grid-template-columns: minmax(0, 1fr); }
+  #view-settings { display: none !important; }
+
+  #androidZoomControls {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 2px;
+    padding: 2px;
+    border: 1px solid rgba(255,255,255,.12);
+    border-radius: 12px;
+    background: rgba(17,24,39,.72);
+  }
+  #androidZoomControls button {
+    min-width: 31px;
+    height: 32px;
+    padding: 0 5px;
+    border: 0;
+    border-radius: 9px;
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    font-size: 14px;
+    font-weight: 650;
+    touch-action: manipulation;
+  }
+  #androidZoomControls button:active { background: rgba(255,255,255,.12); }
+  #androidZoomControls #androidZoomValue {
+    min-width: 37px;
+    color: var(--muted);
+    font-size: 10px;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+  }
+  #androidZoomControls #androidZoomReset { min-width: 36px; font-size: 10px; font-weight: 550; }
+  .toasts { bottom: 14px; }
+  .modal-wrap { padding: 16px; }
+  .modal { width: min(100%, 420px); }
+}
+@media screen and (max-width: 700px) {
+  .model-services .bar-top { flex-wrap: wrap; row-gap: 2px; }
+  .model-services .bar-top span,
+  .model-services .bar-top b { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+}

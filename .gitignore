@@ -1,0 +1,11 @@
+node_modules/
+dist/
+.tmp/
+*.apk
+*.idsig
+*.keystore
+*.jks
+*.log
+.env*
+config.json
+model-services.json

@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Fleet Monitor · 多机资源监控</title>
+<link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+<div class="bg-glow"></div>
+
+<!-- 自定义标题栏 -->
+<header class="titlebar">
+  <div class="tb-left">
+    <div class="logo"><img src="../assets/icon.png" alt="Fleet Monitor"></div>
+    <span class="tb-title">Fleet Monitor</span>
+    <span class="tb-sub">多机资源监控</span>
+  </div>
+  <div class="tb-drag"></div>
+  <div class="tb-right">
+    <span id="tbStatus" class="tb-status"><i class="dot ok"></i><span id="tbStatusText">—</span></span>
+    <button class="tb-btn" id="btnMin" title="最小化"><svg viewBox="0 0 10 10" width="10" height="10"><path d="M0 5h10" stroke="currentColor" stroke-width="1.2"/></svg></button>
+    <button class="tb-btn" id="btnMax" title="最大化"><svg viewBox="0 0 10 10" width="10" height="10"><rect x="0.6" y="0.6" width="8.8" height="8.8" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.2"/></svg></button>
+    <button class="tb-btn close" id="btnClose" title="关闭"><svg viewBox="0 0 10 10" width="10" height="10"><path d="M0.8 0.8l8.4 8.4M9.2 0.8l-8.4 8.4" stroke="currentColor" stroke-width="1.2"/></svg></button>
+  </div>
+</header>
+
+<!-- 顶部工具条 -->
+<nav class="toolbar">
+  <div class="tabs">
+    <button class="tab active" data-view="dashboard">总览</button>
+    <button class="tab" data-view="settings">机器与部署</button>
+  </div>
+  <div class="toolbar-right">
+    <span class="chip" id="chipDemo" hidden>演示数据</span>
+    <label class="sel">刷新
+      <select id="selInterval">
+        <option value="800">0.8s</option>
+        <option value="1500" selected>1.5s</option>
+        <option value="3000">3s</option>
+        <option value="5000">5s</option>
+        <option value="10000">10s</option>
+        <option value="30000">30s</option>
+        <option value="60000">1分钟</option>
+        <option value="300000">5分钟</option>
+        <option value="600000">10分钟</option>
+        <option value="1800000">30分钟</option>
+      </select>
+    </label>
+    <button class="btn ghost" id="btnDiscover">Tailscale 发现</button>
+    <button class="btn ghost" id="btnPerCore" title="在每张机器卡上展开每个 CPU 核心的实时占用（GPU 显存明细始终显示）">每核占用</button>
+    <button class="btn ghost" id="btnRefresh">立即刷新</button>
+  </div>
+</nav>
+
+<main id="main">
+  <!-- ============ 总览 ============ -->
+  <section id="view-dashboard" class="view">
+    <div class="summary" id="summary"></div>
+    <div id="deployHint"></div>
+    <div class="grid" id="cards"></div>
+  </section>
+
+  <!-- ============ 详情 ============ -->
+  <section id="view-detail" class="view hidden">
+    <div class="detail-head">
+      <button class="btn ghost" id="btnBack">← 返回总览</button>
+      <div class="dh-title">
+        <h2 id="dName">—</h2>
+        <div class="dh-meta" id="dMeta"></div>
+      </div>
+      <div class="dh-right" id="dRight"></div>
+    </div>
+    <nav class="tabs" id="dTabs">
+      <button class="tab active" data-tab="overview">概览</button>
+      <button class="tab" data-tab="processes">进程</button>
+      <button class="tab" data-tab="network">网络</button>
+      <button class="tab" data-tab="system">系统</button>
+    </nav>
+    <div id="dBody"></div>
+  </section>
+
+  <!-- ============ 设置 ============ -->
+  <section id="view-settings" class="view hidden">
+    <div class="panel">
+      <div class="panel-head"><h3>机器列表</h3><div class="ph-actions">
+        <button class="btn" id="btnAddMachine">+ 添加机器</button>
+        <button class="btn ghost" id="btnDiscover2">从 Tailscale 导入</button>
+      </div></div>
+      <div class="table-wrap"><table class="table" id="tblMachines">
+        <thead><tr><th style="width:38px">启用</th><th>名称</th><th>组网地址 / DNS</th><th>端口</th><th>系统</th><th style="width:150px">操作</th></tr></thead>
+        <tbody></tbody>
+      </table></div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-head"><h3>连接参数</h3></div>
+      <div class="form">
+        <label class="field"><span>访问令牌</span><div class="row"><input id="inpToken" type="password" spellcheck="false" /><button class="btn ghost" id="btnCopyToken">复制</button><button class="btn ghost" id="btnNewToken">重新生成</button></div></label>
+        <label class="field"><span>端口</span><input id="inpPort" type="number" min="1" max="65535" /></label>
+        <label class="field"><span>开机自启</span><label class="switch"><input type="checkbox" id="chkAuto" /><span></span></label></label>
+        <label class="field"><span>自动发现并纳管 Tailscale 设备</span><label class="switch"><input type="checkbox" id="chkAutoDiscover" /><span></span></label></label>
+      </div>
+      <div class="hint" id="agentPathHint"></div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-head"><h3>部署探针到其它机器</h3><div class="ph-actions">
+        <button class="btn" id="btnExport">导出 fleet-agent.js</button>
+        <button class="btn ghost" id="btnReveal">在文件夹中显示</button>
+      </div></div>
+      <p class="muted small">每台被监控的机器都需要运行单文件探针。</p>
+      <div class="deploy" id="deployBox"></div>
+    </div>
+  </section>
+</main>
+
+<!-- 确认弹窗 -->
+<div class="modal-wrap hidden" id="modal">
+  <div class="modal">
+    <h3 id="mTitle">确认</h3>
+    <p id="mBody" class="muted"></p>
+    <div class="modal-actions">
+      <button class="btn ghost" id="mCancel">取消</button>
+      <button class="btn danger" id="mOk">确定</button>
+    </div>
+  </div>
+</div>
+
+<div class="toasts" id="toasts"></div>
+
+<script src="app.js"></script>
+</body>
+</html>
