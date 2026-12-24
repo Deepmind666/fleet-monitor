@@ -322,62 +322,31 @@ window.addEventListener('keydown', (e) => {
 
 /* ------------------------------------------------------------ 演示数据 */
 const DEMO_MACHINES = [
-  {
-    "id": "m1",
-    "name": "Workstation",
-    "ip": "192.0.2.10",
-    "os": "Windows 11",
-    "enabled": true
-  },
-  {
-    "id": "m2",
-    "name": "Compute Node",
-    "ip": "192.0.2.20",
-    "os": "Linux",
-    "enabled": true
-  },
-  {
-    "id": "m3",
-    "name": "Laptop",
-    "ip": "192.0.2.30",
-    "os": "macOS",
-    "enabled": true
-  },
-  {
-    "id": "m5",
-    "name": "Inference Server",
-    "ip": "192.0.2.40",
-    "os": "Linux",
-    "enabled": true
-  }
+  { id: 'm1', name: 'GPU Workstation', ip: '192.0.2.10', os: 'Windows 11', cpuModel: 'AMD Ryzen 9 9950X',
+    cores: 32, memoryGiB: 128, gpuName: 'GeForce RTX 5090', gpuCount: 1, gpuGiB: 32, enabled: true },
+  { id: 'm2', name: 'H100 Training Node', ip: '192.0.2.20', os: 'Linux', cpuModel: 'AMD EPYC',
+    cores: 128, memoryGiB: 1024, gpuName: 'NVIDIA H100', gpuCount: 8, gpuGiB: 80, enabled: true },
+  { id: 'm3', name: 'MacBook Pro', ip: '192.0.2.30', os: 'macOS', cpuModel: 'Apple M5 Max',
+    cores: 18, memoryGiB: 128, gpuName: 'Apple M5 Max', gpuCount: 1, enabled: true },
+  { id: 'm5', name: 'H200 Inference Node', ip: '192.0.2.40', os: 'Linux', cpuModel: 'AMD EPYC',
+    cores: 128, memoryGiB: 1536, gpuName: 'NVIDIA H200', gpuCount: 8, gpuGiB: 141, enabled: true },
 ];
-const demoSeed = { m1: { cpu: 22, mem: 46 }, m2: { cpu: 8, mem: 33 }, m3: { cpu: 41, mem: 62 }, m4: { cpu: 5, mem: 28 }, m5: { cpu: 63, mem: 71 }, m6: { cpu: 19, mem: 48 }, m7: { cpu: 16, mem: 36 }, m8: { cpu: 12, mem: 29 }, m9: { cpu: 10, mem: 31 } };
-/** 演示数据：Linux 共享服务器给 8 卡（带占用进程），个人机给单卡 */
+const demoSeed = { m1: { cpu: 22, mem: 46 }, m2: { cpu: 43, mem: 51 },
+  m3: { cpu: 33, mem: 57 }, m5: { cpu: 63, mem: 71 } };
+
 function demoGpus(m, s) {
-  const GiB = 1073741824;
-  if (/linux/i.test(m.os || '')) {
-    const users = ['demo-user', 'demo-worker'];
-    return Array.from({ length: 8 }, (_, i) => {
-      const total = 48 * GiB;
-      const busy = Math.random() < 0.55;
-      const used = busy ? total * (0.35 + Math.random() * 0.6) : 0;
-      const procs = busy ? [{
-        pid: 20000 + i * 37, user: users[(i + 1) % users.length],
-        name: i % 3 === 0 ? 'python3' : 'pt_main_thread', mem: Math.round(used * 0.94),
-      }] : [];
-      return { idx: i, name: 'NVIDIA RTX 5000 Ada', util: busy ? Math.round(15 + Math.random() * 75) : 0, memUsed: used, memTotal: total, temp: busy ? Math.round(52 + Math.random() * 22) : 36, procs };
-    });
-  }
-  const isWin = /windows/i.test(m.os || '');
-  return [{
-    idx: 0,
-    name: isWin ? 'NVIDIA GeForce RTX 4080' : 'Apple M4 Pro (GPU 20-core)',
-    util: Math.round(s.cpu * 0.7),
-    memUsed: isWin ? 3 * GiB : 0,
-    memTotal: isWin ? 16 * GiB : 0,
-    temp: 58,
-    procs: [],
-  }];
+  const total = (m.gpuGiB || 0) * 1024 ** 3;
+  const users = ['demo-user', 'demo-worker'];
+  return Array.from({ length: m.gpuCount }, (_, i) => {
+    const busy = m.gpuCount === 1 || i < (m.id === 'm5' ? 7 : 6);
+    const util = busy ? Math.min(99, Math.round(s.cpu * 0.7 + 35 + Math.random() * 15)) : 0;
+    const used = busy ? Math.round(total * (0.5 + Math.random() * 0.4)) : 0;
+    const procs = used && m.gpuCount > 1 ? [{
+      pid: 20000 + i * 37, user: users[i % users.length],
+      name: 'python3', mem: Math.round(used * 0.94),
+    }] : [];
+    return { idx: i, name: m.gpuName, util, memUsed: used, memTotal: total, temp: busy ? 62 + i : 38, procs };
+  });
 }
 function demoState() {
   const machines = DEMO_MACHINES.map((m) => {
@@ -391,14 +360,14 @@ function demoState() {
     h.cpu.push(s.cpu); h.mem.push(s.mem);
     h.netUp.push(Math.random() * 3e6); h.netDown.push(Math.random() * 9e6);
     ['cpu', 'mem', 'pressure', 'netUp', 'netDown'].forEach((k) => { if (h[k].length > 90) h[k].shift(); });
-    const cores = Array.from({ length: m.id === 'm5' ? 16 : 8 }, () => clamp(s.cpu + (Math.random() - 0.5) * 30, 0, 100));
-    const total = m.id === 'm5' ? 128e9 : m.id === 'm3' ? 18e9 : 32e9;
+    const cores = Array.from({ length: m.cores }, () => clamp(s.cpu + (Math.random() - 0.5) * 30, 0, 100));
+    const total = m.memoryGiB * 1024 ** 3;
     return {
       id: m.id, name: m.name, ip: m.ip, os: m.os, ts: m.ts, enabled: true, isLocal: m.id === 'm1',
       online: true, latency: 4 + Math.random() * 25, error: null, lastSeen: Date.now(), history: h,
       data: {
         t: Date.now(),
-        sys: { hostname: m.name, platform: mac ? 'darwin' : /windows/i.test(m.os) ? 'win32' : 'linux', arch: 'arm64', cpuModel: /windows/i.test(m.os) ? 'Intel Core i9-14900K' : 'Apple M4 Pro', cpuCount: cores.length, osName: m.os, osVersion: m.os.split(' ')[1] || '', deviceModel: m.name, bootTime: Date.now() - (3 + Math.random() * 9) * 86400000 },
+        sys: { hostname: m.name, platform: mac ? 'darwin' : /windows/i.test(m.os) ? 'win32' : 'linux', arch: mac ? 'arm64' : 'x64', cpuModel: m.cpuModel, cpuCount: cores.length, osName: m.os, osVersion: m.os.split(' ')[1] || '', deviceModel: m.name, bootTime: Date.now() - (3 + Math.random() * 9) * 86400000 },
         cpu: { cores, total: s.cpu, count: cores.length, loadAvg: [1.2, 1.4, 1.1] },
         mem: { total, used: total * s.mem / 100, available: total * (1 - s.mem / 100), cached: total * 0.12, swapTotal: 8e9, swapUsed: s.mem > 70 ? 1.2e9 : 0, pct: s.mem, pressure: mac ? 'normal' : null, compressed: mac ? 740e6 : null, swapOutRate: mac ? 0 : null },
         disks: /linux/i.test(m.os)
