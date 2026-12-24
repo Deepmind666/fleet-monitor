@@ -84,7 +84,6 @@ function deployLocalAgent() {
 function isLocalMachine(m) {
   try {
     const host = String(os.hostname() || '').toLowerCase().split('.')[0];
-    if (host && m.name && m.name.toLowerCase().split('.')[0] === host) return true;
     // 回环地址只有在「端口就是本机探针端口」时才算本机；
     // 其余端口是 SSH 隧道出口（如 127.0.0.1:9113 转发到远程 9111），
     // 否则隧道机器会被当成控制台自己，卡片填的全是控制台数据。
@@ -92,15 +91,9 @@ function isLocalMachine(m) {
       const isLoop = /^127\./.test(String(m.ip)) || m.ip === '::1';
       if (!isLoop) return true;
       const p = Number(m.port || CONFIG.port);
-      if (p === Number(CONFIG.port)) return true;
+      return p === Number(CONFIG.port);
     }
-    // 坑（2026-10-05）：这里原来写成「机器自己上报的 hostname == 它自己的配置名」，
-    // 而所有正确命名的远程机器都恒满足该条件 → 第一轮真实轮询后，远程机的卡片
-    // 全被填进了控制台本机的数据（99srgub 显示 63.3G 内存/24 核/本机 GPU 的根因）。
-    // 正确语义：只有当「机器上报的 hostname == 控制台本机 hostname」才说明这条配置指向本机。
-    const st = STATE.get(m.id);
-    const dh = st && st.data && st.data.sys && st.data.sys.hostname;
-    if (dh && String(dh).toLowerCase().split('.')[0] === host) return true;
+    if (host && m.name && m.name.toLowerCase().split('.')[0] === host) return true;
   } catch (_) {}
   return false;
 }
@@ -129,11 +122,14 @@ function httpRequest(method, url, { headers = {}, body = null, timeout = 8000 } 
         hostname: u.hostname.replace(/^\[|\]$/g, ''), port: u.port || 80, path: u.pathname + u.search, method,
         headers: Object.assign({}, headers, body ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) } : {}),
       }, (res) => {
+        res.on('error', reject);
+        res.on('aborted', () => reject(new Error('采集响应中断')));
         const chunks = [];
         res.on('data', (c) => chunks.push(c));
         res.on('end', () => resolve({ ok: res.statusCode >= 200 && res.statusCode < 300, status: res.statusCode, text: Buffer.concat(chunks).toString('utf8') }));
       });
-      req.setTimeout(timeout, () => req.destroy(new Error('请求超时 ' + timeout + 'ms')));
+      const deadline = setTimeout(() => req.destroy(new Error('请求超时 ' + timeout + 'ms')), timeout);
+      req.once('close', () => clearTimeout(deadline));
       req.on('error', reject);
       if (body) req.write(body);
       req.end();
@@ -175,14 +171,16 @@ async function autoDiscover() {
   peers.forEach((p) => {
     const ips = [].concat(p.TailscaleIPs || [], p.Addresses || []).map((x) => String(x).split('/')[0]);
     const ip = ips.find((x) => x.indexOf('100.') === 0) || ips[0];
+    const dns = String(p.DNSName || '').replace(/\.$/, '');
     if (!ip) return;
     const os = String(p.OS || p.os || '');
     const isComputer = /windows|macos|darwin|linux/i.test(os);
     const online = p.Online === undefined ? true : !!p.Online;
     const name = String(p.HostName || p.DNSName || '').replace(/\..*$/, '');
-    TS_STATUS.set(ip, { online, os, ts: p.ClientVersion || '', name, lastSeen: p.LastSeen || null });
+    const status = { online, os, ts: p.ClientVersion || '', name, lastSeen: p.LastSeen || null };
+    for (const address of [...ips, dns].filter(Boolean)) TS_STATUS.set(address, status);
     if (!isComputer) return; // 手机/平板只记录状态，不加入监控列表
-    let m = (CONFIG.machines || []).find((x) => x.ip === ip);
+    let m = (CONFIG.machines || []).find((x) => x.ip === ip || (dns && x.ip === dns));
     if (!m) {
       if (CONFIG.autoDiscover === false) return;
       // 只纳管在线、或 7 天内活跃过的设备，避免把长期弃用的旧机器塞进列表
@@ -190,7 +188,7 @@ async function autoDiscover() {
       if (!online && (!seen || Date.now() - seen > 7 * 24 * 3600 * 1000)) return;
       CONFIG.machines.push({
         id: 'ts' + Date.now().toString(36) + Math.floor(Math.random() * 999),
-        name: name || ip, ip, os: os || '', ts: p.ClientVersion || '',
+        name: name || ip, ip: p === j.Self ? ip : dns || ip, os: os || '', ts: p.ClientVersion || '',
         port: CONFIG.port, enabled: true, managed: false,
       });
       added++;
@@ -260,7 +258,7 @@ function targetHost(m) {
 }
 
 /** 取某台机器的「谁在用」（按用户汇总）；旧探针没有 /users 时返回 null */
-async function fetchUsers(m) {
+async function fetchUsers(m, route) {
   try {
     if (agentInproc && isLocalMachine(m) && agentInproc.users) {
       const u = await Promise.race([
@@ -269,7 +267,7 @@ async function fetchUsers(m) {
       ]);
       return u || null;
     }
-    const r = await httpJson('GET', 'http://' + hostForUrl(targetHost(m)) + ':' + (m.port || CONFIG.port) + '/users', {
+    const r = await httpJson('GET', 'http://' + hostForUrl(route?.host || targetHost(m)) + ':' + (route?.port || m.port || CONFIG.port) + '/users', {
       headers: { 'x-fleet-token': String(CONFIG.token) },
       timeout: 12000,
     });
@@ -283,7 +281,8 @@ async function fetchUsers(m) {
 // 有些机器挡住了一切入站连接（macOS Shields up / 防火墙），控制台连不进去。
 // 那台机器的探针会把快照 POST 到本 App 的 /push，这里缓存起来，直连失败时顶上。
 const PUSHED = new Map(); // id -> { id, host, ips, platform, t, metrics, users, at }
-const PUSH_FRESH_MS = 60000;
+const PUSH_FRESH_MS = 20000;
+const STALE_MS = 60000;
 
 function storePush(body) {
   const id = String((body && (body.id || body.host)) || '').trim();
@@ -308,14 +307,44 @@ const normName = (s) => String(s || '').toLowerCase().replace(/\..*$/, '').repla
 /** 找到与这台机器匹配、且仍然新鲜的推送快照（先按 IP 匹配，再按主机名/id） */
 function pushedFor(m) {
   const now = Date.now();
+  const name = normName(m.name);
   let hit = null;
   for (const rec of PUSHED.values()) {
     if (now - rec.at > PUSH_FRESH_MS) continue;
-    if (rec.ips.includes(String(m.ip))) return rec;
-    const n = normName(m.name);
-    if (n && (normName(rec.id) === n || normName(rec.host) === n)) hit = hit || rec;
+    if (rec.id === m.id) return rec;
+    if (rec.ips.includes(String(m.ip)) && !localAddresses().includes(m.ip)) return rec;
+    if (name && (normName(rec.id) === name || normName(rec.host) === name) && (!hit || hit.at < rec.at)) hit = rec;
   }
   return hit;
+}
+
+function probeRoutes(m, st) {
+  const primary = { host: targetHost(m), port: Number(m.port || CONFIG.port) };
+  const backup = { host: String(m.backupHost || '').trim(), port: Number(m.backupPort || CONFIG.port) };
+  const routes = backup.host && (backup.host !== primary.host || backup.port !== primary.port)
+    ? [primary, backup] : [primary];
+  if (st.source === 'backup' && routes.length === 2) routes.reverse();
+  return routes;
+}
+
+async function readMetrics(m, st) {
+  let error;
+  for (const route of probeRoutes(m, st)) {
+    const backup = route.host !== targetHost(m) || route.port !== Number(m.port || CONFIG.port);
+    try {
+      const r = await httpJson('GET', 'http://' + hostForUrl(route.host) + ':' + route.port + '/metrics', {
+        headers: { 'x-fleet-token': String(CONFIG.token) },
+        timeout: m.backupHost ? 12000 : 25000,
+      });
+      if (!r.ok || !r.json?.sys || !r.json?.cpu || !r.json?.mem) throw new Error('探针 HTTP ' + r.status);
+      st.route = route;
+      st.source = backup ? 'backup' : 'direct';
+      return r.json;
+    } catch (e) {
+      error = e;
+    }
+  }
+  throw error;
 }
 
 async function pollOne(m) {
@@ -325,7 +354,8 @@ async function pollOne(m) {
   // 有新鲜的推送快照就直接用：这类机器本来就连不进去，等直连超时只是白等
   const pushed = pushedFor(m);
   if (pushed && pushed.metrics) {
-    st.online = true; st.data = pushed.metrics; st.error = null; st.lastSeen = Date.now();
+    if (st.source === 'push' && st.lastSeen === pushed.at) return st;
+    st.online = true; st.data = pushed.metrics; st.error = null; st.lastSeen = pushed.at;
     st.latency = 0; st.source = 'push';
     st.users = pushed.users || st.users || null;
     st.usersAt = Date.now();
@@ -344,16 +374,11 @@ async function pollOne(m) {
         // 实测：繁忙机器一次 /metrics 要 7.5~9.4s（进程采样+CPU 采样），原来 9s 会被误判离线。
         new Promise((_, rej) => setTimeout(() => rej(new Error('本地采样超时')), 25000)),
       ]);
+      st.source = 'direct';
     } else {
-      const r = await httpJson('GET', 'http://' + hostForUrl(targetHost(m)) + ':' + (m.port || CONFIG.port) + '/metrics', {
-        headers: { 'x-fleet-token': String(CONFIG.token) },
-        timeout: 25000,
-      });
-      if (!r.ok || !r.json) throw new Error('HTTP ' + r.status);
-      data = r.json;
+      data = await readMetrics(m, st);
     }
     st.online = true; st.data = data; st.error = null; st.lastSeen = Date.now();
-    st.source = 'direct';
     st.latency = Date.now() - t0;
     pushHistory(st.history, 'cpu', data.cpu ? data.cpu.total : 0);
     pushHistory(st.history, 'pressure', data.mem?.pressure || null);
@@ -363,35 +388,27 @@ async function pollOne(m) {
     // 「谁在用」比指标贵（要跑 ps/who），每台 20 秒取一次即可，失败不影响主数据
     if (!st.usersAt || Date.now() - st.usersAt >= 20000) {
       st.usersAt = Date.now();
-      fetchUsers(m).then((u) => { if (u) { st.users = u; } }).catch(() => {});
+      fetchUsers(m, st.route).then((u) => { if (u) { st.users = u; } }).catch(() => {});
     }
   } catch (e) {
     st.online = false; st.error = String((e && e.message) || e); st.latency = 0;
     if (!st._errLogged || Date.now() - st._errLogged > 15000) { st._errLogged = Date.now(); console.error('[poll] ' + m.name + ' (' + hostForUrl(targetHost(m)) + ':' + (m.port || CONFIG.port) + ') ' + st.error); }
-    pushHistory(st.history, 'pressure', null);
-    pushHistory(st.history, 'cpu', 0); pushHistory(st.history, 'mem', 0);
-    pushHistory(st.history, 'netUp', 0); pushHistory(st.history, 'netDown', 0);
   }
   return st;
 }
 
 let pollTimer = null;
 let pushTimer = null;
-const pollInflight = new Map(); // 机器 id -> 该机器当前是否还有一轮请求未结束
+const pollInflight = new Map();
+function pollMachine(m) {
+  if (!pollInflight.has(m.id)) {
+    pollInflight.set(m.id, pollOne(m).finally(() => pollInflight.delete(m.id)));
+  }
+  return pollInflight.get(m.id);
+}
 function startPolling(win) {
-  // 每台机器各自独立调度，一台不通只影响它自己。
-  // 原实现是 setInterval + Promise.all(全部机器)：任何一台连不上都要等满 25s 超时，
-  // 而 800ms 的定时器照常触发，于是叠加出几十个并发轮次，把本来正常的机器也拖到超时，
-  // 表现就是「有的机器数据时有时无」。这里加两道保护：
-  //   1) 同一台机器同时只允许一个请求在飞，上一轮没结束就跳过本轮；
-  //   2) 状态推送与采集解耦，界面刷新不再被最慢的那台机器决定。
-  const kick = (m) => {
-    if (pollInflight.get(m.id)) return;
-    pollInflight.set(m.id, true);
-    pollOne(m).catch(() => {}).then(() => { pollInflight.delete(m.id); });
-  };
   const sweep = () => {
-    (CONFIG.machines || []).filter((m) => m.enabled !== false).forEach(kick);
+    (CONFIG.machines || []).filter((m) => m.enabled !== false).forEach((m) => { pollMachine(m).catch(() => {}); });
   };
   if (pollTimer) clearInterval(pollTimer);
   if (pushTimer) clearInterval(pushTimer);
@@ -404,8 +421,6 @@ function startPolling(win) {
 }
 
 function serializeState() {
-  const localIps = localAddresses();
-  const localHost = String(os.hostname() || '').toLowerCase().split('.')[0];
   const out = [];
   (CONFIG.machines || []).forEach((m) => {
     const st = ensureState(m.id);
@@ -415,13 +430,8 @@ function serializeState() {
       // 「本机」徽标：数据来源主机名 == 控制台主机名，或 IP 属于本机地址。
       // 原来误用 m.name 与数据主机名前缀比较（远程机恒真），本机徽标会标错。
       // 回环地址只在端口等于本机探针端口时才算本机，否则那是 SSH 隧道出口。
-      isLocal: ((function () {
-        if (!localIps.includes(m.ip)) return false;
-        const isLoop = /^127\./.test(String(m.ip)) || m.ip === '::1';
-        if (!isLoop) return true;
-        return Number(m.port || CONFIG.port) === Number(CONFIG.port);
-      })()) || !!(st.data && st.data.sys && st.data.sys.hostname &&
-        String(st.data.sys.hostname).toLowerCase().split('.')[0] === localHost),
+      isLocal: isLocalMachine(m),
+      stale: !st.online && !!st.lastSeen && Date.now() - st.lastSeen < STALE_MS,
       online: st.online, latency: st.latency, error: st.error, lastSeen: st.lastSeen,
       tsOnline: (TS_STATUS.get(m.ip) || {}).online, tsLastSeen: (TS_STATUS.get(m.ip) || {}).lastSeen || null,
       data: st.data, history: st.history, gpuName: m.gpuName || '',
@@ -476,7 +486,7 @@ function startApiServer() {
           // 探针在忙时第一次采样可能拿到空列表（ps 超时被吞掉），空结果重试一次
           let out = null;
           for (let attempt = 0; attempt < 2; attempt++) {
-            const r = await httpJson('GET', 'http://' + hostForUrl(targetHost(m)) + ':' + (m.port || CONFIG.port) + '/processes?limit=' + limit, {
+            const r = await httpJson('GET', 'http://' + hostForUrl(STATE.get(m.id)?.route?.host || targetHost(m)) + ':' + (STATE.get(m.id)?.route?.port || m.port || CONFIG.port) + '/processes?limit=' + limit, {
               headers: { 'x-fleet-token': String(CONFIG.token) }, timeout: 15000,
             });
             if (!r.ok || !r.json) return reply(502, { error: 'HTTP ' + r.status });
@@ -611,12 +621,16 @@ function registerIpc(win) {
   });
 
   ipcMain.handle('state:get', () => serializeState());
-  ipcMain.handle('poll:now', async () => { await Promise.all((CONFIG.machines || []).filter((m) => m.enabled !== false).map(pollOne)); return serializeState(); });
+  ipcMain.handle('poll:now', async () => { await Promise.all((CONFIG.machines || []).filter((m) => m.enabled !== false).map(pollMachine)); return serializeState(); });
 
   ipcMain.handle('machine:test', async (_e, m) => {
     if (!m.ip) return { ok: false, error: '请填写组网地址或 DNS' };
     if (agentInproc && isLocalMachine(m)) return { ok: true, info: agentInproc.health() };
-    const h = await checkHealth(targetHost(m), m.port || CONFIG.port, 3000);
+    let h;
+    for (const route of probeRoutes(m, ensureState(m.id))) {
+      h = await checkHealth(route.host, route.port, 3000);
+      if (h) break;
+    }
     return h ? { ok: true, info: h } : { ok: false, error: '连接失败，请检查组网、地址、令牌与探针' };
   });
 
@@ -676,7 +690,7 @@ function registerIpc(win) {
           new Promise((_, rej) => setTimeout(() => rej(new Error('本地采样超时')), 12000)),
         ]);
       }
-      const r = await httpJson('GET', 'http://' + hostForUrl(targetHost(m)) + ':' + (m.port || CONFIG.port) + '/processes?limit=300', {
+      const r = await httpJson('GET', 'http://' + hostForUrl(STATE.get(m.id)?.route?.host || targetHost(m)) + ':' + (STATE.get(m.id)?.route?.port || m.port || CONFIG.port) + '/processes?limit=300', {
         headers: { 'x-fleet-token': String(CONFIG.token) }, timeout: 12000,
       });
       if (!r.ok || !r.json) throw new Error('HTTP ' + r.status);

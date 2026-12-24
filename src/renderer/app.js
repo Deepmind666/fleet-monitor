@@ -500,7 +500,7 @@ function cardGpuHtml(m, d) {
 
 /** 总览只显示「自己加的服务器」和「真的取到数据的设备」：自动发现的手机/笔记本没数据就不占位 */
 function visibleMachines() {
-  return STATE.machines.filter((m) => m.enabled !== false && (m.managed !== false || (m.online && m.data)));
+  return STATE.machines.filter((m) => m.enabled !== false && (m.managed !== false || ((m.online || m.stale) && m.data)));
 }
 
 function renderCards() {
@@ -592,15 +592,15 @@ function renderCards() {
     }
     renderMacCard(r, m, m.online ? d : null);
     const tsOff = m.tsOnline === false;
-    r.dot.className = 'dot ' + (m.online ? 'ok' : tsOff ? 'warn' : 'bad');
+    r.dot.className = 'dot ' + (m.online ? 'ok' : (m.stale || tsOff) ? 'warn' : 'bad');
     r.local.classList.toggle('hidden', !m.isLocal);
     r.os.textContent = m.os || (d && d.sys ? d.sys.osName : '');
     r.lat.textContent = m.online
-      ? (m.source === 'push' ? '由探针推送' : '延迟 ' + Math.round(m.latency) + ' ms')
-      : (tsOff ? 'Tailscale 离线' : (m.error ? '无法连接' : '离线'));
+      ? (m.source === 'push' ? '由探针推送' : (m.source === 'backup' ? '备用连接 · ' : '延迟 ') + Math.round(m.latency) + ' ms')
+      : (m.stale ? '重连中 · ' + Math.max(1, Math.floor((Date.now() - m.lastSeen) / 1000)) + ' 秒前采样' : tsOff ? 'Tailscale 离线' : (m.error ? '无法连接' : '离线'));
     r.root.title = m.error ? ('连接错误：' + m.error) : (tsOff ? 'Tailscale 显示这台机器离线' : '');
     // 离线（或还没有数据）时走离线样式，避免停留在上一次的旧数值
-    if (!m.online || !d) {
+    if ((!m.online && !m.stale) || !d) {
       r.val.textContent = '—';
       r.cpuBar.style.width = '0%';
       r.cpuV.textContent = tsOff ? '未开机 / Tailscale 离线' : (m.error ? shortError(m.error) : '—');
@@ -1051,6 +1051,8 @@ function renderSettings() {
     '<td><input type="text" value="' + esc(m.name) + '" data-f="name" style="width:100%;min-width:170px"></td>' +
     '<td><input type="text" value="' + esc(m.ip) + '" data-f="ip" placeholder="组网地址或 DNS" style="width:130px"></td>' +
     '<td><input type="number" value="' + (m.port || CFG.port) + '" data-f="port" style="width:80px"></td>' +
+    '<td><input type="text" value="' + esc(m.backupHost || '') + '" data-f="backupHost" placeholder="备用地址（可选）" style="width:130px"> ' +
+    '<input type="number" value="' + (m.backupPort || '') + '" data-f="backupPort" placeholder="端口" min="1" max="65535" style="width:72px"></td>' +
     '<td><input type="text" value="' + esc(m.os || '') + '" data-f="os" style="width:150px"></td>' +
     '<td><button class="btn ghost sm" data-diag="' + i + '">诊断</button> <button class="btn ghost sm" data-test="' + i + '">测试</button> <button class="btn ghost sm" data-del="' + i + '">删除</button></td></tr>').join('');
   $('#inpToken').value = CFG.token || '';
@@ -1166,7 +1168,7 @@ $('#tblMachines').addEventListener('change', (e) => {
   const tr = e.target.closest('tr'); if (!tr) return;
   const i = Number(tr.dataset.i), f = e.target.dataset.f;
   if (!f) return;
-  CFG.machines[i][f] = f === 'enabled' ? e.target.checked : (f === 'port' ? Number(e.target.value) : e.target.value);
+  CFG.machines[i][f] = f === 'enabled' ? e.target.checked : (f === 'port' || f === 'backupPort' ? Number(e.target.value) : e.target.value.trim());
   saveCfg();
 });
 $('#tblMachines').addEventListener('click', async (e) => {
@@ -1195,12 +1197,12 @@ async function doDiscover() {
   const r = await API.discover();
   if (!r || !r.ok) { toast('发现失败：' + ((r && r.error) || '未知'), 'err'); return; }
   const known = new Set(CFG.machines.map((m) => m.ip));
-  const add = r.peers.filter((p) => !known.has(p.ip));
+  const add = r.peers.filter((p) => !known.has(p.ip) && !known.has((p.dns || '').replace(/\.$/, '')));
   if (!add.length) { toast('没有发现新机器（' + r.peers.length + ' 台已在列表）'); return; }
   confirmBox('发现 ' + add.length + ' 台新机器',
     add.map((p) => '<div style="padding:3px 0">' + esc(p.name || p.ip) + ' · <code>' + esc(p.ip) + '</code> · ' + esc(p.os || '') + (p.isSelf ? ' · <b>本机</b>' : '') + '</div>').join(''),
     '导入', () => {
-      add.forEach((p) => CFG.machines.push({ id: 'm' + Date.now() + Math.floor(Math.random() * 999), name: p.name || p.ip, ip: p.ip, os: p.os || '', ts: p.ts || '', port: CFG.port, enabled: true }));
+      add.forEach((p) => CFG.machines.push({ id: 'm' + Date.now() + Math.floor(Math.random() * 999), name: p.name || p.ip, ip: p.isSelf ? p.ip : (p.dns || p.ip).replace(/\.$/, ''), os: p.os || '', ts: p.ts || '', port: CFG.port, enabled: true }));
       saveCfg(); renderSettings(); toast('已导入 ' + add.length + ' 台机器', 'ok');
     });
 }
